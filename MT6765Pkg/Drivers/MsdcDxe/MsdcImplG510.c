@@ -1,0 +1,20 @@
+#include <Uefi.h>
+#include <Library/MsdcImplLib.h>
+
+/* G510 (MT6765G): MSDC0 (0x11230000) already powered & clocked by LK */
+MSDC_PLATFORM_INFO gPlatformInfo = {
+  .NumberOfHosts  = 1,
+  .UseTop         = FALSE,
+  .MsdcPadTuneReg = 0xf0,
+  .TuningStep     = {32, 64},
+  .AsyncFifo      = TRUE,
+  .BusyCheck      = TRUE,
+  .StopClkFix     = TRUE,
+  .EnhanceRx      = TRUE
+};
+
+VOID GetSourceClockRate (UINT32 Index, UINTN *Hz) { *Hz = 400000000; }
+VOID SourceClockControl (UINT32 Index, BOOLEAN Enable) { }
+VOID ClockControl (UINT32 Index, BOOLEAN Enable) { }
+VOID PowerControl (UINT32 Index, BOOLEAN Enable) { }
+VOID InitGpio (UINT32 Index) { }
