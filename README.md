@@ -1,59 +1,28 @@
-# edk2-dandelion-port
+# windows-g510 — EDK2 UEFI & Windows 10 ARM64 for General Mobile GM 21 Plus (G510)
 
-UEFI firmware for **Xiaomi Redmi 9A** (`dandelion`, SoC MT6762G/MT6765-class
-Helio G25) based on [xiaomi-blossom-dev/edk2-mt6765](https://github.com/xiaomi-blossom-dev/edk2-mt6765),
-patched with hardware facts extracted from the stock MIUI
-`V12.0.7.0.QCDTRXM` firmware images.
+EDK2 UEFI firmware and Windows 10 ARM64 bring-up for **General Mobile GM 21 Plus (G510, k65v1_64_bsp, MediaTek MT6765G Helio G37)**.
 
-## Status
-
-- Boots to UEFI Shell (upstream base).
-- Display: `SimpleFbDxe` configured for the Dandelion panel —
-  **720x1600, BGRA8888, stride 2880**, framebuffer at `0x7BEE0000`
-  (the LK `mblock` display window just below the TEE carve-out).
-- Watchdog: TOP_RGU `0x10007000` is disabled twice — in `BootShim.S`
-  (before UEFI is entered) and again in `PlatformPeiLib` (PEI phase) —
-  using `WDT_MODE = 0x22000000` + `WDT_RESTART = 0x1971`.
-- Boot image: packed with the exact stock parameters
-  (`pagesize=2048`, `base=0x40000000`, `kernel_offset=0x00080000`,
-  `ramdisk_offset=0x11b00000`, `header_version=2`).
+## Verified Live on Physical G510
+- **Live EDK2 UEFI Shell (Shell>):** Verified booting on hardware via BootShim + MT6765PKG_UEFI.fd.
+- **Display (SimpleFbDxe):** 720x1600 (736 px stride / 2944 bytes, BGRA8888) at G510's LK mtkfb physical address x7E250000.
+- **Interrupts & Timer:** ARM GIC-500 GICv3 (GICD=0x0c000000, GICR=0x0c100000) + ARMv8 Generic Timer (29/30/27/26 @ 13 MHz).
+- **Storage (MsdcDxe + EmmcDxe):** MediaTek MSDC0 (x11230000) eMMC BlockIo driver ported from Project-Silicium/Mu-Silicium.
+- **Memory Map:** Clean G510 4 GiB LPDDR4X layout avoiding ATF/TEE/ramoops reserved regions.
+- **Persistent RAM Log:** FrameBufferSerialPortLib mirrors all UEFI boot output to x47C90000 (G510UEFI) for hands-off debugging from Linux.
+- **2-OS Integration:** Chainloaded via kexec from [ubuntu-touch-g510](https://github.com/ervinnasiri-99/ubuntu-touch-g510) g510-bootmenu (Ubuntu Touch 24.04 + Windows 10 ARM64).
 
 ## Building
-
-GitHub Actions builds `boot-uefi.img` on every push (`.github/workflows/build-uefi.yml`,
-edk2 `edk2-stable202302` + `edk2-platforms`, `GCC5` toolchain).
-
-Locally:
-
-```
+`ash
 git clone https://github.com/tianocore/edk2 --recursive -b edk2-stable202302 edk2
 git clone https://github.com/tianocore/edk2-platforms.git edk2-platforms
-make -C edk2/BaseTools          # what firstrun.sh should have done
-./build.sh
-```
+make -C edk2/BaseTools
+. build_common.sh
+./build_bootshim.sh
+GCC5_AARCH64_PREFIX=aarch64-linux-gnu- build -j\ -a AARCH64 -t GCC5 -p MT6765Pkg/Devices/g510.dsc
+cat BootShim/BootShim.bin workspace/Build/MT6765Pkg/DEBUG_GCC5/FV/MT6765PKG_UEFI.fd > g510-uefi.bin
+`
 
-`build.sh` produces `boot-uefi.img` (flashable via fastboot to the `boot`
-partition).
-
-## Device facts (from stock firmware)
-
-| Item | Value |
-|---|---|
-| Panel | 720x1600 VDO-mode MIPI-DSI, default format `eBGRA8888` |
-| Framebuffer | allocated by LK `mblock` at runtime; we own it at `0x7BEE0000` |
-| Watchdog | TOP_RGU `0x10007000`: `WDT_MODE+0x00`, `WDT_LENGTH+0x04`, `WDT_RESTART+0x08` (`0x1971`) |
-| Generic timer | 13 MHz (`CNTFRQ_EL0`), non-secure PPI 14 |
-| GIC | distributor `0x0C000000`, CPU interface `0x0C100000` |
-| UART | `0x11002000` @ 921600 8N1 |
-| eMMC | MSDC0 `0x11230000`, IRQ SPI 79 |
-| USB | `0x11200000` + SIF `0x11CC0000`, IRQ SPI 73 |
-| DRAM | `0x40000000`, 2 GB declared in stock DTB (3 GB variant supported) |
-
-Stock reserved windows honored by the memory map: ATF `0x47D80000`,
-TEE `0x7CD00000..0x7FF00000`, SSPM `0x7FF00000`, SCP `0x9F900000`
-(2 GB+ devices), plus the display window `0x7BEE0000..0x7CD00000`.
-
-# Credits
-
-- [edk2-exynos7885](https://github.com/sonic011gamer/edk2-exynos7885/) — upstream base tree
-- [xiaomi-blossom-dev/edk2-mt6765](https://github.com/xiaomi-blossom-dev/edk2-mt6765) — MT6765 port
+## Credits & Attribution
+- Base MT6765Pkg scaffolding: xiaomi-blossom-dev/edk2-mt6765 & ilapertsev-cmd/edk2-dandelion-port
+- MsdcDxe MediaTek eMMC driver: Project-Silicium/Mu-Silicium (GPL-2.0)
+- Ported & maintained for General Mobile GM 21 Plus (G510) by **Ervin** (ervinnasiri-99).
