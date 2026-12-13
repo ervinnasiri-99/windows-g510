@@ -191,12 +191,13 @@ MsdcReset (
   MSDC_PRIVATE_DATA* Private)
 {
   UINT32 Reg;
+  UINT32 Retry = 5000;
   MsdcSetBits (Private, MSDC_CFG, MSDC_CFG_RST);
   do
   {
     MsdcRead (Private, MSDC_CFG, &Reg);
     MicroSecondDelay (100);
-  } while (Reg & MSDC_CFG_RST);
+  } while ((Reg & MSDC_CFG_RST) && --Retry);
 }
 
 VOID
@@ -204,12 +205,13 @@ MsdcClearFifo (
   MSDC_PRIVATE_DATA* Private)
 {
   UINT32 Reg;
+  UINT32 Retry = 5000;
   MsdcSetBits (Private, MSDC_FIFOCS, MSDC_FIFOCS_CLR);
   do
   {
     MsdcRead (Private, MSDC_FIFOCS, &Reg);
     MicroSecondDelay (100);
-  } while (Reg & MSDC_FIFOCS_CLR);
+  } while ((Reg & MSDC_FIFOCS_CLR) && --Retry);
 }
 
 VOID
@@ -319,11 +321,14 @@ MsdcSetMclk (
   // Enable source clock
   SourceClockControl (Private->Index, TRUE);
   // Wait until clock will be stable
-  do
   {
-    MsdcRead (Private, MSDC_CFG, &CfgReg);
-    MicroSecondDelay (100);
-  } while (!(CfgReg & MSDC_CFG_CCKSB));
+    UINT32 Retry = 5000;
+    do
+    {
+      MsdcRead (Private, MSDC_CFG, &CfgReg);
+      MicroSecondDelay (100);
+    } while (!(CfgReg & MSDC_CFG_CCKSB) && --Retry);
+  }
 
   // Reenable clock
   MsdcSetBits (Private, MSDC_CFG, MSDC_CFG_CCKPD);
@@ -390,10 +395,23 @@ MsdcPollInterrupts (
 {
   UINT32 IntStatus;
 
-  while (TRUE) {
-    MsdcRead (Private, MSDC_INT, &IntStatus);
-    if (IntStatus & (ExpectedInterrupts)) {
-      break;
+  {
+    UINT32 Retry = 50000;
+    while (Retry--) {
+      MsdcRead (Private, MSDC_INT, &IntStatus);
+      if (IntStatus & (ExpectedInterrupts)) {
+        break;
+      }
+      MicroSecondDelay (10);
+    }
+    if (!(IntStatus & (ExpectedInterrupts))) {
+      UINT32 Cfg = 0, Sts = 0, E51 = 0;
+      MsdcRead (Private, MSDC_CFG, &Cfg);
+      MsdcRead (Private, SDC_STS, &Sts);
+      MsdcRead (Private, 0x204, &E51);
+      DEBUG ((DEBUG_ERROR, "MsdcDxe: PollInt TMO! Exp=0x%x Int=0x%x Cfg=0x%x Sts=0x%x E51=0x%x\n",
+        ExpectedInterrupts, IntStatus, Cfg, Sts, E51));
+      return EFI_TIMEOUT;
     }
   }
 
@@ -676,10 +694,17 @@ MsdcSendCmd (
     MsdcWrite (Private, SDC_BLK_NUM, BlkLen);
   }
 
-  do {
-    MsdcCheckBusy (Private, &IsBusy);
-    MicroSecondDelay (100);
-  } while (IsBusy);
+  {
+    UINT32 Retry = 10000;
+    do {
+      MsdcCheckBusy (Private, &IsBusy);
+      MicroSecondDelay (100);
+    } while (IsBusy && --Retry);
+    if (IsBusy) {
+      DEBUG ((DEBUG_ERROR, "MsdcDxe: Busy timeout before CMD%d\n", CommandBlk->CommandIndex));
+      return EFI_TIMEOUT;
+    }
+  }
 
   // Disable interrupts because we use polling way
   MsdcClrBits (Private, MSDC_INTEN, MSDC_INT_CMDSTS);
@@ -728,6 +753,17 @@ VOID MsdcInit (
 {
   InitGpio (Private->Index);
   ClockControl (Private->Index, TRUE);
+  SourceClockControl (Private->Index, TRUE);
+
+  // Clear Linux CMDQ (EMMC51_CFG0 / MTKCQ) and HS400/DDR mode before SW reset
+  MsdcWrite (Private, 0x204, 0); /* EMMC51_CFG0: disable CMDQEN */
+  MsdcWrite (Private, 0x234, 0); /* MTKCQ_CFG0 */
+  MsdcWrite (Private, 0x238, 0); /* MTKCQ_CFG1 */
+  MsdcWrite (Private, 0x23C, 0); /* MTKCQ_CFG2 */
+  MsdcWrite (Private, 0x258, 0); /* MTKCQ_SW_CTL_CQ */
+  MsdcClrBits (Private, MSDC_CFG, MSDC_CFG_HS400CKMD | (3U << 20));
+  MsdcWrite (Private, EMMC50_CFG0, 0);
+  MsdcSetBusWidth (Private, 1);
 
   // Configure to SD/MMC mode, Clock free running, PIO mode
   MsdcSetBits (Private, MSDC_CFG, MSDC_CFG_MODE | MSDC_CFG_CCKPD | MSDC_CFG_PIO);
@@ -1251,15 +1287,22 @@ EmmcIdentification (
 
   Ocr = 0;
 
-  do {
-    Status = EMMCSendOpCond (PassThru, Ocr, TRUE, &Ocr);
-    if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "MsdcDxe: EMMCSendOpCond failed with status %r\n", Status));
-      return Status;
-    }
+  {
+    UINT32 OcrRetry = 50;
+    do {
+      Status = EMMCSendOpCond (PassThru, Ocr, TRUE, &Ocr);
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "MsdcDxe: EMMCSendOpCond failed with status %r\n", Status));
+        return Status;
+      }
 
-    MicroSecondDelay (100000);
-  } while ((Ocr & BIT31) == 0);
+      MicroSecondDelay (50000);
+    } while (((Ocr & BIT31) == 0) && --OcrRetry);
+    if ((Ocr & BIT31) == 0) {
+      DEBUG ((DEBUG_ERROR, "MsdcDxe: EMMCSendOpCond OCR ready timeout (0x%x)\n", Ocr));
+      return EFI_TIMEOUT;
+    }
+  }
 
   Status = CardAllSendCid (PassThru);
   if (EFI_ERROR (Status)) {

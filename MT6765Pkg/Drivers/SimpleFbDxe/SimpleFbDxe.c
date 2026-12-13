@@ -245,7 +245,7 @@ SimpleFbDxeInitialize(
    * (RGBX) produced red/blue channel swap on this panel.
    */
   mDisplay.Mode->Info->PixelsPerScanLine = MipiFrameBufferWidth;
-  mDisplay.Mode->Info->PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
+  mDisplay.Mode->Info->PixelFormat = PixelRedGreenBlueReserved8BitPerColor;
   mDisplay.Mode->SizeOfInfo      = sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION);
   mDisplay.Mode->FrameBufferBase = FrameBufferAddress;
   mDisplay.Mode->FrameBufferSize = FrameBufferSize;

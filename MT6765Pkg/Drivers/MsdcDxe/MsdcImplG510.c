@@ -1,7 +1,11 @@
 #include <Uefi.h>
 #include <Library/MsdcImplLib.h>
 
-/* G510 (MT6765G): MSDC0 (0x11230000) already powered & clocked by LK */
+/*
+ * G510 (MT6765G): MSDC0 (0x11230000) is kept powered & clocked at 400 MHz
+ * (MSDCPLL + TOP_MSDC50_0 + INFRA_MSDC0) by both LK direct boot and
+ * Linux kernel msdc_drv_shutdown() on kexec.
+ */
 MSDC_PLATFORM_INFO gPlatformInfo = {
   .NumberOfHosts  = 1,
   .UseTop         = FALSE,
